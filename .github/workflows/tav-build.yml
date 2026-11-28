@@ -215,7 +215,7 @@ jobs:
       - working-directory: tav
         run: bash scripts/fetch-st-ext-corpus.sh
       - working-directory: tav
-        run: npm --prefix ui run smoke-st-ext
+        run: python3 scripts/run_st_ext_shards.py
 
   wasm:
     name: wasm32 / core+store+host
