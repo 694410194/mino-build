@@ -211,6 +211,15 @@ jobs:
       # input/toast suspension e2e smoke (same dist harness; rule 13 dual wiring).
       - working-directory: tav
         run: npm --prefix ui run smoke-input
+      # swipe/regenerate true-chain smoke (spec swipe semantics; same dist harness).
+      - working-directory: tav
+        run: npm --prefix ui run verify-swipe
+      # chat-file management true-chain smoke (spec §2.1; same dist harness).
+      - working-directory: tav
+        run: npm --prefix ui run verify-chatfiles
+      # checkpoint/branch + include/exclude true-chain smoke (spec §2.2 ST clone semantics).
+      - working-directory: tav
+        run: npm --prefix ui run verify-branch
       # ST 扩展 golden harness（§9 机器闸——真 Chrome+真 corpus 实包装载断言）。
       - working-directory: tav
         run: bash scripts/fetch-st-ext-corpus.sh
