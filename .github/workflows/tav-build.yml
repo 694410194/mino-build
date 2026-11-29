@@ -220,6 +220,9 @@ jobs:
       # checkpoint/branch + include/exclude true-chain smoke (spec §2.2 ST clone semantics).
       - working-directory: tav
         run: npm --prefix ui run verify-branch
+      # group control true-chain smoke (spec §2.3 pooled/mute/force-talk/auto-mode/join-swap).
+      - working-directory: tav
+        run: npm --prefix ui run verify-group
       # ST 扩展 golden harness（§9 机器闸——真 Chrome+真 corpus 实包装载断言）。
       - working-directory: tav
         run: bash scripts/fetch-st-ext-corpus.sh
