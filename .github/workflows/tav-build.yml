@@ -507,9 +507,9 @@ jobs:
           VERSION: ${{ needs.release-meta.outputs.version }}
         run: |
           set -euo pipefail
-          files=$(find mobile -type f \( -name '*.apk' -o -name '*.ipa' \))
-          test -n "$files"
-          gh release upload "tav-v${VERSION}" $files --repo 694410194/mino-build --clobber
+          mapfile -d '' -t files < <(find mobile -type f \( -name '*.apk' -o -name '*.ipa' \) -print0)
+          test "${#files[@]}" -gt 0
+          gh release upload "tav-v${VERSION}" "${files[@]}" --repo 694410194/mino-build --clobber
 
   status:
     name: status / 回传 commit status 到 mino-tav（分支保护数据源）
