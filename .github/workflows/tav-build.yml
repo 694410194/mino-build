@@ -4,7 +4,8 @@ name: tav-build
 # 源仓 mino-tav 内 ci.yml 是同内容副本，private 计费恢复后可直接用；本文件是当前有效构建通道。
 # mobile 的 gen/（android init / ios init）在 runner 现场生成——init 需要 SDK/Xcode，不入库。
 
-# GITHUB_TOKEN 需 contents:write——tauri-action 建 draft release（Resource not accessible 实证）。
+# GITHUB_TOKEN 需 contents:write。release=true 时 tauri-action 先建草稿，
+# publish 作业按 publish-release.sh 的顺序核对 digest 后才公开。
 permissions:
   contents: write
 
@@ -16,7 +17,7 @@ on:
         required: false
         default: 'main'
       release:
-        description: 'true=发布模式：desktop 产物签名+updater artifacts+创建 draft release（版本读仓内 tauri.conf.json）'
+        description: 'true=发版：版本高于其他 tag，已公开则拒绝，digest 一致才公开。false=只构建'
         type: boolean
         required: false
         default: false
@@ -137,6 +138,9 @@ jobs:
       - name: release 链静态闸
         working-directory: tav
         run: python3 scripts/verify_release_chain.py ci/tav-build.yml
+      - name: 发版脚本自测
+        working-directory: tav
+        run: python3 scripts/publish_tav_release.py --self-test
       - name: ls-lint（文件/目录命名门禁）
         uses: actions/setup-node@v4
         with:
@@ -274,6 +278,12 @@ jobs:
       - id: v
         working-directory: tav
         run: echo "version=$(node -p "JSON.parse(require('fs').readFileSync('apps/desktop/src-tauri/tauri.conf.json','utf8')).version")" >> "$GITHUB_OUTPUT"
+      - name: 发版版本必须高于已有 tag
+        if: inputs.release
+        working-directory: tav
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/publish_tav_release.py --check apps/desktop/src-tauri/tauri.conf.json
 
   desktop:
     name: desktop / ${{ matrix.name }}
@@ -356,6 +366,7 @@ jobs:
 
   android:
     name: android / apk release
+    needs: [release-meta]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -451,6 +462,7 @@ jobs:
 
   ios:
     name: ios / device ipa
+    needs: [release-meta]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -529,10 +541,30 @@ jobs:
           test "${#files[@]}" -gt 0
           gh release upload "tav-v${VERSION}" "${files[@]}" --repo 694410194/mino-build --clobber
 
+  publish-release:
+    name: publish-release / 资产齐了才公开
+    if: inputs.release
+    needs: [attach-mobile, release-meta]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 694410194/mino-tav
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
+          ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
+          path: tav
+      - name: 公开这一版（缺资产就失败，草稿留着）
+        working-directory: tav
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAV_RELEASE_VERSION: ${{ needs.release-meta.outputs.version }}
+        run: python3 scripts/publish_tav_release.py --publish
+
   status:
     name: status / 回传 commit status 到 mino-tav（分支保护数据源）
     if: always()
-    needs: [rust, gates, ui, smoke, wasm, desktop, android, ios, release-meta]
+    needs: [rust, gates, ui, smoke, wasm, desktop, android, ios, release-meta, attach-mobile, publish-release]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -550,7 +582,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           SHA=$(git rev-parse HEAD)
-          if echo "$NEEDS_JSON" | jq -e '[.[] | select(.result != "success")] | length == 0' >/dev/null; then
+          if echo "$NEEDS_JSON" | jq -e '[.[] | select(.result != "success" and .result != "skipped")] | length == 0' >/dev/null; then
             STATE=success
           else
             STATE=failure
