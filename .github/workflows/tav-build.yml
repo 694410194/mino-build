@@ -370,6 +370,16 @@ jobs:
           node-version: lts/*
           cache: npm
           cache-dependency-path: tav/apps/desktop/package-lock.json
+      # Tauri Android CI caches the Gradle user home
+      # (tauri-apps/tauri .github/workflows/test-android.yml).
+      # gen/android appears only after tauri android init, so the cache key
+      # is the CLI lock that embeds the Gradle template.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+          cache-dependency-path: tav/apps/desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
