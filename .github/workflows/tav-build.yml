@@ -228,6 +228,14 @@ jobs:
         run: bash scripts/fetch-st-ext-corpus.sh
       - working-directory: tav
         run: python3 scripts/run_st_ext_shards.py
+      # PWA dist is produced here (wasm + vite). Workstation publish consumes this
+      # artifact via upload-tav-pwa.sh. Do not rebuild that dist on a dev machine.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tav-pwa-dist
+          path: tav/ui/dist
+          if-no-files-found: error
+          retention-days: 2
 
   wasm:
     name: wasm32 / core+store+host
@@ -347,7 +355,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    name: android / apk release
+    name: android / apk debug
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -378,61 +386,15 @@ jobs:
           npm --prefix ui ci
           npm --prefix ui run build
           npm --prefix apps/desktop ci
-      - name: require android signing secret
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: test -n "$ANDROID_KEYSTORE_BASE64"
       - name: tauri android init
         working-directory: tav/apps/desktop
         run: npm run tauri -- android init
-      - name: tauri android build (release apk)
+      - name: tauri android build (debug apk)
         working-directory: tav/apps/desktop
-        run: npm run tauri -- android build --apk
-      - name: sign apk and stage
-        working-directory: tav/apps/desktop
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          bt=$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)
-          unsigned=
-          while IFS= read -r f; do
-            case "$f" in
-              *release-unsigned*.apk) unsigned=$f; break ;;
-            esac
-          done < <(find src-tauri/gen/android -name '*.apk')
-          if [ -z "$unsigned" ]; then
-            while IFS= read -r f; do
-              case "$f" in
-                *release*.apk) unsigned=$f; break ;;
-              esac
-            done < <(find src-tauri/gen/android -name '*.apk')
-          fi
-          test -n "$unsigned"
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/tav.jks"
-          aligned="$RUNNER_TEMP/tav-aligned.apk"
-          "$bt/zipalign" -p -f 4 "$unsigned" "$aligned"
-          ver=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version")
-          out="$GITHUB_WORKSPACE/mobile-dist/tav_${ver}_android.apk"
-          mkdir -p "$GITHUB_WORKSPACE/mobile-dist"
-          "$bt/apksigner" sign --ks "$RUNNER_TEMP/tav.jks" --ks-key-alias "$ANDROID_KEY_ALIAS" \
-            --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" --key-pass "pass:$ANDROID_KEY_PASSWORD" \
-            --out "$out" "$aligned"
-          "$bt/apksigner" verify "$out"
-      - name: upload apk
-        uses: actions/upload-artifact@v4
-        with:
-          name: mobile-android
-          path: mobile-dist/tav_*_android.apk
-          retention-days: 14
-          if-no-files-found: error
+        run: npm run tauri -- android build --debug --apk
 
   ios:
-    name: ios / device ipa
+    name: ios / simulator debug
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -449,7 +411,7 @@ jobs:
           cache-dependency-path: tav/apps/desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios
+          targets: aarch64-apple-ios-sim
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: tav
@@ -462,54 +424,9 @@ jobs:
       - name: tauri ios init
         working-directory: tav/apps/desktop
         run: npm run tauri -- ios init
-      - name: tauri ios build (device ipa, no Apple signing)
+      - name: tauri ios build (debug, simulator — unsigned)
         working-directory: tav/apps/desktop
-        run: npm run tauri -- ios build --no-sign
-      - name: stage ipa
-        working-directory: tav/apps/desktop
-        run: |
-          set -euo pipefail
-          ipa=
-          while IFS= read -r f; do
-            ipa=$f
-            break
-          done < <(find src-tauri/gen -name '*.ipa')
-          if [ -z "$ipa" ]; then
-            echo "no ipa under src-tauri/gen" >&2
-            find src-tauri/gen -type f | head
-            exit 1
-          fi
-          ver=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version")
-          mkdir -p "$GITHUB_WORKSPACE/mobile-dist"
-          cp "$ipa" "$GITHUB_WORKSPACE/mobile-dist/tav_${ver}_ios.ipa"
-      - name: upload ipa
-        uses: actions/upload-artifact@v4
-        with:
-          name: mobile-ios
-          path: mobile-dist/tav_*_ios.ipa
-          retention-days: 14
-          if-no-files-found: error
-
-  attach-mobile:
-    name: attach-mobile / release assets
-    if: inputs.release
-    needs: [android, ios, desktop, release-meta]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: mobile-*
-          merge-multiple: true
-          path: mobile
-      - name: upload apk and ipa onto the draft release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.release-meta.outputs.version }}
-        run: |
-          set -euo pipefail
-          mapfile -d '' -t files < <(find mobile -type f \( -name '*.apk' -o -name '*.ipa' \) -print0)
-          test "${#files[@]}" -gt 0
-          gh release upload "tav-v${VERSION}" "${files[@]}" --repo 694410194/mino-build --clobber
+        run: npm run tauri -- ios build --debug --target aarch64-sim
 
   status:
     name: status / 回传 commit status 到 mino-tav（分支保护数据源）
