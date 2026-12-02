@@ -113,10 +113,8 @@ jobs:
         with:
           path: build
       - name: actionlint workflow schema gate
-        run: |
-          curl -sL https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz | tar xz actionlint
-          ./actionlint "$GITHUB_WORKSPACE"/build/.github/workflows/*.yml
-          ./actionlint "$GITHUB_WORKSPACE"/tav/ci/tav-build.yml "$GITHUB_WORKSPACE"/tav/.github/workflows/*.yml
+        working-directory: tav
+        run: python3 scripts/check_workflows.py --build-workflows ../build/.github/workflows
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
