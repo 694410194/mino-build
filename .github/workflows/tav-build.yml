@@ -87,7 +87,7 @@ jobs:
       - working-directory: tav
         run: cargo fmt --all --check
       - working-directory: tav
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
       - working-directory: tav
         run: cargo test --workspace
       - name: ST golden 对齐闸（prompt 捕获重录 + st_diff 硬失败——fixtures/st/README 分歧钉版）
