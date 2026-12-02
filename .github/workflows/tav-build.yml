@@ -384,10 +384,10 @@ jobs:
       matrix:
         include:
           - name: macos-aarch64
-            platform: macos-latest
+            platform: macos-15-intel
             args: --target aarch64-apple-darwin
           - name: macos-x86_64
-            platform: macos-latest
+            platform: macos-15-intel
             args: --target x86_64-apple-darwin
           - name: ubuntu
             platform: ubuntu-22.04
@@ -422,7 +422,7 @@ jobs:
           cache-dependency-path: tav/apps/desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ startsWith(matrix.platform, 'macos-') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: tav
@@ -585,7 +585,7 @@ jobs:
       - gates
       - ui
       - wasm
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
