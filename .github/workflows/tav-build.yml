@@ -1,6 +1,6 @@
 # Canonical tav pipeline (ADR-0025).
 name: tav-build
-run-name: tav ${{ inputs.ref || github.event.client_payload.sha }} release=${{ inputs.release || false }} request=${{ inputs.request_id || github.event.client_payload.request_id }}
+run-name: tav ${{ inputs.ref }} release=${{ inputs.release || false }} request=${{ inputs.request_id }}
 'on':
   workflow_dispatch:
     inputs:
@@ -17,11 +17,17 @@ run-name: tav ${{ inputs.ref || github.event.client_payload.sha }} release=${{ i
         description: Dispatcher correlation id
         required: false
         default: ''
-  repository_dispatch:
-    types:
-      - tav-push
+      packages:
+        description: Build native installers (release always builds them)
+        type: boolean
+        required: false
+        default: true
+      source_branch:
+        description: Source branch concurrency group
+        required: false
+        default: ''
 concurrency:
-  group: tav-${{ inputs.release && 'release' || github.event.client_payload.branch || inputs.ref }}
+  group: tav-${{ inputs.release && 'release' || inputs.source_branch || inputs.ref }}
   cancel-in-progress: ${{ !inputs.release }}
 permissions:
   contents: write
@@ -38,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: 694410194/mino-tav
-          ref: ${{ inputs.ref || github.event.client_payload.sha }}
+          ref: ${{ inputs.ref }}
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
@@ -465,7 +471,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
     timeout-minutes: 40
-    if: github.event_name == 'workflow_dispatch'
+    if: inputs.release || inputs.packages
   android:
     name: android / apk release
     needs:
@@ -575,7 +581,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
     timeout-minutes: 40
-    if: github.event_name == 'workflow_dispatch'
+    if: inputs.release || inputs.packages
   ios:
     name: ios / device ipa
     needs:
@@ -653,7 +659,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
     timeout-minutes: 40
-    if: github.event_name == 'workflow_dispatch'
+    if: inputs.release || inputs.packages
   attach-mobile:
     name: attach-mobile / release assets
     if: inputs.release
@@ -746,6 +752,6 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TAV_SOURCE_SHA: ${{ needs.release-meta.outputs.sha }}
           TAV_RELEASE: ${{ inputs.release || false }}
-          TAV_EVENT: ${{ github.event_name }}
+          TAV_PACKAGES: ${{ inputs.release || inputs.packages }}
         run: python3 scripts/post_build_status.py
     timeout-minutes: 5
