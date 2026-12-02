@@ -304,7 +304,7 @@ jobs:
             platform: windows-latest
             args: ""
     runs-on: ${{ matrix.platform }}
-    needs: [release-meta]
+    needs: [release-meta, rust]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -381,7 +381,7 @@ jobs:
 
   android:
     name: android / apk release
-    needs: [release-meta]
+    needs: [release-meta, rust]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -491,7 +491,7 @@ jobs:
 
   ios:
     name: ios / device ipa
-    needs: [release-meta]
+    needs: [release-meta, rust]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -586,7 +586,7 @@ jobs:
   publish-release:
     name: publish-release / 资产齐了才公开
     if: inputs.release
-    needs: [attach-mobile, release-meta]
+    needs: [attach-mobile, release-meta, rust]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
