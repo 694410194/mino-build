@@ -164,6 +164,9 @@ jobs:
       - name: UI 手搓棘轮门禁（ADR-0010）
         working-directory: tav
         run: python3 scripts/verify_ui_primitives.py
+      - name: installer inputs and template version
+        working-directory: tav
+        run: node scripts/prepare-windows-installer.mjs
       - name: engine-api 方法契约闸（多文件 dispatch 扫描）
         working-directory: tav
         run: python3 scripts/verify_contract.py
