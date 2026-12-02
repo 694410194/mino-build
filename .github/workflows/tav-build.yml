@@ -1,31 +1,60 @@
+# Canonical tav pipeline (ADR-0025).
 name: tav-build
-# tav（mino-tav）全端构建验证——与 mac-build/win-build 同一公壳模式：
-# deploy key 只读 checkout 私仓 mino-tav 到 tav/ 前缀，runner 上跑 rust 门禁 + wasm + 桌面三端 + android + ios。
-# 源仓 mino-tav 内 ci.yml 是同内容副本，private 计费恢复后可直接用；本文件是当前有效构建通道。
-# mobile 的 gen/（android init / ios init）在 runner 现场生成——init 需要 SDK/Xcode，不入库。
-
-# GITHUB_TOKEN 需 contents:write。release=true 时 tauri-action 先建草稿，
-# publish 作业按 publish-release.sh 的顺序核对 digest 后才公开。
-permissions:
-  contents: write
-
-on:
+run-name: tav ${{ inputs.ref || github.event.client_payload.sha }} release=${{ inputs.release || false }} request=${{ inputs.request_id || github.event.client_payload.request_id }}
+'on':
   workflow_dispatch:
     inputs:
       ref:
-        description: 'mino-tav ref（分支或 commit）'
+        description: mino-tav ref（分支或 commit）
         required: false
-        default: 'main'
+        default: main
       release:
-        description: 'true=发版：版本高于其他 tag，已公开则拒绝，digest 一致才公开。false=只构建'
+        description: true=发版：版本高于其他 tag，已公开则拒绝，digest 一致才公开。false=只构建
         type: boolean
         required: false
         default: false
-
+      request_id:
+        description: Dispatcher correlation id
+        required: false
+        default: ''
+  repository_dispatch:
+    types:
+      - tav-push
+concurrency:
+  group: tav-${{ inputs.release && 'release' || github.event.client_payload.branch || inputs.ref }}
+  cancel-in-progress: ${{ !inputs.release }}
+permissions:
+  contents: write
 env:
   CARGO_TERM_COLOR: always
-
 jobs:
+  release-meta:
+    name: release-meta / 读仓内版本号（tag 单源）
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 694410194/mino-tav
+          ref: ${{ inputs.ref || github.event.client_payload.sha }}
+          ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
+          ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
+          path: tav
+      - id: source
+        working-directory: tav
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - id: v
+        working-directory: tav
+        run: echo "version=$(node -p "JSON.parse(require('fs').readFileSync('apps/desktop/src-tauri/tauri.conf.json','utf8')).version")" >> "$GITHUB_OUTPUT"
+      - name: 发版版本必须高于已有 tag
+        if: inputs.release
+        working-directory: tav
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/publish_tav_release.py --check apps/desktop/src-tauri/tauri.conf.json
+    timeout-minutes: 5
   rust:
     name: rust / fmt+clippy+test
     runs-on: ubuntu-latest
@@ -33,7 +62,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: 694410194/mino-tav
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.release-meta.outputs.sha }}
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
@@ -66,7 +95,9 @@ jobs:
         run: |
           cargo test -p tav-store --test prompt_capture
           python3 scripts/st_diff.py --golden target/prompt-snapshots/ours-st-aligned.json fixtures/st/st-basic.json fixtures/st/st-golden-expect.json
-
+    needs:
+      - release-meta
+    timeout-minutes: 20
   gates:
     name: ai-gates / drift+deny+secrets
     runs-on: ubuntu-latest
@@ -74,7 +105,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: 694410194/mino-tav
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.release-meta.outputs.sha }}
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
@@ -85,6 +116,12 @@ jobs:
         run: |
           curl -sL https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz | tar xz actionlint
           ./actionlint "$GITHUB_WORKSPACE"/build/.github/workflows/*.yml
+          ./actionlint "$GITHUB_WORKSPACE"/tav/ci/tav-build.yml "$GITHUB_WORKSPACE"/tav/.github/workflows/*.yml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - working-directory: tav
+        run: python3 -m pip install -r scripts/requirements-ci.txt
       - name: meta-gate 门禁完整性（防绕过，规则 15）
         working-directory: tav
         run: python3 scripts/verify_gates.py
@@ -155,11 +192,15 @@ jobs:
       - name: gitleaks（密钥扫描）
         working-directory: tav
         env:
-          GITLEAKS_VERSION: "8.24.0"
+          GITLEAKS_VERSION: 8.24.0
         run: |
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar xz gitleaks
           ./gitleaks git --redact -v .
-
+      - working-directory: tav
+        run: python3 scripts/post_build_status.py --self-test
+    needs:
+      - release-meta
+    timeout-minutes: 12
   ui:
     name: ui / svelte-check+build
     runs-on: ubuntu-latest
@@ -167,7 +208,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: 694410194/mino-tav
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.release-meta.outputs.sha }}
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
@@ -184,63 +225,9 @@ jobs:
         run: npm --prefix ui run test
       - working-directory: tav
         run: npm --prefix ui run build
-
-  smoke:
-    name: ui / browser smoke（wasm+IndexedDB）
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: 694410194/mino-tav
-          ref: ${{ inputs.ref }}
-          ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
-          ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
-          path: tav
-      - working-directory: tav
-        run: bash scripts/build-wasm.sh
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: tav/ui/package-lock.json
-      - working-directory: tav
-        run: npm --prefix ui ci
-      - working-directory: tav
-        run: npm --prefix ui run build
-      - working-directory: tav
-        run: npm --prefix ui run smoke
-      # stscript 命令语义实烟（本地 dist harness——check.sh 同源双侧接线，规则 13）。
-      - working-directory: tav
-        run: npm --prefix ui run smoke-stscript
-      # input/toast suspension e2e smoke (same dist harness; rule 13 dual wiring).
-      - working-directory: tav
-        run: npm --prefix ui run smoke-input
-      # swipe/regenerate true-chain smoke (spec swipe semantics; same dist harness).
-      - working-directory: tav
-        run: npm --prefix ui run verify-swipe
-      # chat-file management true-chain smoke (spec §2.1; same dist harness).
-      - working-directory: tav
-        run: npm --prefix ui run verify-chatfiles
-      # checkpoint/branch + include/exclude true-chain smoke (spec §2.2 ST clone semantics).
-      - working-directory: tav
-        run: npm --prefix ui run verify-branch
-      # group control true-chain smoke (spec §2.3 pooled/mute/force-talk/auto-mode/join-swap).
-      - working-directory: tav
-        run: npm --prefix ui run verify-group
-      # ST 扩展 golden harness（§9 机器闸——真 Chrome+真 corpus 实包装载断言）。
-      - working-directory: tav
-        run: bash scripts/fetch-st-ext-corpus.sh
-      - working-directory: tav
-        run: python3 scripts/run_st_ext_shards.py
-      # PWA dist is produced here (wasm + vite). Workstation publish consumes this
-      # artifact via upload-tav-pwa.sh. Do not rebuild that dist on a dev machine.
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tav-pwa-dist
-          path: tav/ui/dist
-          if-no-files-found: error
-          retention-days: 2
-
+    needs:
+      - release-meta
+    timeout-minutes: 10
   wasm:
     name: wasm32 / core+store+host
     runs-on: ubuntu-latest
@@ -248,7 +235,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: 694410194/mino-tav
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.release-meta.outputs.sha }}
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
@@ -261,30 +248,133 @@ jobs:
           workspaces: tav
       - working-directory: tav
         run: cargo clippy --lib -p tav-core -p tav-store-wasm -p tav-wasm-host -p tav-jsapi --target wasm32-unknown-unknown -- -D warnings
-
-  release-meta:
-    name: release-meta / 读仓内版本号（tag 单源）
+    needs:
+      - release-meta
+    timeout-minutes: 10
+  web:
+    name: web / build wasm+frontend once
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.v.outputs.version }}
+    needs:
+      - release-meta
+      - rust
+      - gates
+      - ui
+      - wasm
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           repository: 694410194/mino-tav
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.release-meta.outputs.sha }}
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
-      - id: v
-        working-directory: tav
-        run: echo "version=$(node -p "JSON.parse(require('fs').readFileSync('apps/desktop/src-tauri/tauri.conf.json','utf8')).version")" >> "$GITHUB_OUTPUT"
-      - name: 发版版本必须高于已有 tag
-        if: inputs.release
-        working-directory: tav
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 scripts/publish_tav_release.py --check apps/desktop/src-tauri/tauri.conf.json
-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: tav/ui/package-lock.json
+      - working-directory: tav
+        run: bash scripts/build-wasm.sh
+      - working-directory: tav
+        run: npm --prefix ui ci
+      - working-directory: tav
+        run: npm --prefix ui run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tav-pwa-dist
+          path: tav/ui/dist
+          if-no-files-found: error
+          retention-days: 7
+  smoke:
+    name: ui / browser acceptance
+    runs-on: ubuntu-latest
+    needs:
+      - release-meta
+      - web
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 694410194/mino-tav
+          ref: ${{ needs.release-meta.outputs.sha }}
+          ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
+          ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
+          path: tav
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: tav/ui/package-lock.json
+      - working-directory: tav
+        run: npm --prefix ui ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: tav-pwa-dist
+          path: tav/ui/dist
+      - working-directory: tav
+        run: npm --prefix ui run smoke
+      - working-directory: tav
+        run: npm --prefix ui run smoke-stscript
+      - working-directory: tav
+        run: npm --prefix ui run smoke-input
+      - working-directory: tav
+        run: npm --prefix ui run verify-swipe
+      - working-directory: tav
+        run: npm --prefix ui run verify-chatfiles
+      - working-directory: tav
+        run: npm --prefix ui run verify-branch
+      - working-directory: tav
+        run: npm --prefix ui run verify-group
+      - working-directory: tav
+        run: npm --prefix ui run verify-campaign-tail
+  extensions:
+    name: st-ext / shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    needs:
+      - release-meta
+      - web
+    timeout-minutes: 18
+    strategy:
+      fail-fast: true
+      matrix:
+        shard:
+          - 0
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 694410194/mino-tav
+          ref: ${{ needs.release-meta.outputs.sha }}
+          ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
+          ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
+          path: tav
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: tav/ui/package-lock.json
+      - working-directory: tav
+        run: npm --prefix ui ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: tav-pwa-dist
+          path: tav/ui/dist
+      - working-directory: tav
+        run: bash scripts/fetch-st-ext-corpus.sh
+      - working-directory: tav
+        run: python3 scripts/run_st_ext_shards.py --shards ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: st-ext-${{ matrix.shard }}-diagnostics
+          path: tav/tmp/st-ext-shards/
+          if-no-files-found: warn
+          retention-days: 7
   desktop:
     name: desktop / ${{ matrix.name }}
     strategy:
@@ -299,50 +389,47 @@ jobs:
             args: --target x86_64-apple-darwin
           - name: ubuntu
             platform: ubuntu-22.04
-            args: ""
+            args: ''
           - name: windows
             platform: windows-latest
-            args: ""
+            args: ''
     runs-on: ${{ matrix.platform }}
-    needs: [release-meta, rust]
+    needs:
+      - release-meta
+      - rust
+      - gates
+      - ui
+      - wasm
     steps:
       - uses: actions/checkout@v4
         with:
           repository: 694410194/mino-tav
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.release-meta.outputs.sha }}
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
-
       - name: install dependencies (ubuntu only)
         if: matrix.name == 'ubuntu'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libasound2-dev patchelf xdg-utils
-
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
           cache: npm
           cache-dependency-path: tav/apps/desktop/package-lock.json
-
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: tav
-
       - name: install frontend dependencies
         working-directory: tav
         run: |
           npm --prefix ui ci
           npm --prefix ui run build
           npm --prefix apps/desktop ci
-
-      # favicon.svg display-p3 fills make tauri icon paint black. Strip them first.
-      # Desktop has no gen/; the bundle reads icons/ from this step.
       - name: render app icons
         working-directory: tav/apps/desktop
         shell: bash
@@ -355,7 +442,6 @@ jobs:
           fi
           "$PY" ../../scripts/prepare_app_icon.py
           npm run tauri -- icon src-tauri/icons/icon.src.svg -o src-tauri/icons --fit contain --ios-color "#0f1115"
-
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -368,7 +454,6 @@ jobs:
           releaseName: ${{ inputs.release && format('tav v{0}', needs.release-meta.outputs.version) || '' }}
           releaseDraft: true
           prerelease: false
-
       - name: upload bundles（安装包产物——release 实测物料）
         uses: actions/upload-artifact@v4
         with:
@@ -378,16 +463,22 @@ jobs:
             tav/target/*/release/bundle/
           retention-days: 7
           if-no-files-found: error
-
+    timeout-minutes: 40
+    if: github.event_name == 'workflow_dispatch'
   android:
     name: android / apk release
-    needs: [release-meta, rust]
+    needs:
+      - release-meta
+      - rust
+      - gates
+      - ui
+      - wasm
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           repository: 694410194/mino-tav
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.release-meta.outputs.sha }}
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
@@ -396,10 +487,6 @@ jobs:
           node-version: lts/*
           cache: npm
           cache-dependency-path: tav/apps/desktop/package-lock.json
-      # Tauri Android CI caches the Gradle user home
-      # (tauri-apps/tauri .github/workflows/test-android.yml).
-      # gen/android appears only after tauri android init, so the cache key
-      # is the CLI lock that embeds the Gradle template.
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -429,8 +516,6 @@ jobs:
       - name: tauri android init
         working-directory: tav/apps/desktop
         run: npm run tauri -- android init
-      # gen/android exists only after init. tauri icon then writes into the
-      # generated project instead of only icons/android.
       - name: render app icons
         working-directory: tav/apps/desktop
         shell: bash
@@ -488,16 +573,22 @@ jobs:
           path: mobile-dist/tav_*_android.apk
           retention-days: 14
           if-no-files-found: error
-
+    timeout-minutes: 40
+    if: github.event_name == 'workflow_dispatch'
   ios:
     name: ios / device ipa
-    needs: [release-meta, rust]
+    needs:
+      - release-meta
+      - rust
+      - gates
+      - ui
+      - wasm
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
           repository: 694410194/mino-tav
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.release-meta.outputs.sha }}
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
@@ -521,7 +612,6 @@ jobs:
       - name: tauri ios init
         working-directory: tav/apps/desktop
         run: npm run tauri -- ios init
-      # gen/apple exists only after init. tauri icon then writes the AppIcon there.
       - name: render app icons
         working-directory: tav/apps/desktop
         shell: bash
@@ -561,11 +651,17 @@ jobs:
           path: mobile-dist/tav_*_ios.ipa
           retention-days: 14
           if-no-files-found: error
-
+    timeout-minutes: 40
+    if: github.event_name == 'workflow_dispatch'
   attach-mobile:
     name: attach-mobile / release assets
     if: inputs.release
-    needs: [android, ios, desktop, release-meta, rust]
+    needs:
+      - release-meta
+      - android
+      - ios
+      - desktop
+      - rust
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -582,17 +678,29 @@ jobs:
           mapfile -d '' -t files < <(find mobile -type f \( -name '*.apk' -o -name '*.ipa' \) -print0)
           test "${#files[@]}" -gt 0
           gh release upload "tav-v${VERSION}" "${files[@]}" --repo 694410194/mino-build --clobber
-
+    timeout-minutes: 5
   publish-release:
     name: publish-release / 资产齐了才公开
     if: inputs.release
-    needs: [attach-mobile, release-meta, rust]
+    needs:
+      - release-meta
+      - rust
+      - gates
+      - ui
+      - wasm
+      - web
+      - smoke
+      - extensions
+      - desktop
+      - android
+      - ios
+      - attach-mobile
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           repository: 694410194/mino-tav
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.release-meta.outputs.sha }}
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
@@ -602,17 +710,30 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAV_RELEASE_VERSION: ${{ needs.release-meta.outputs.version }}
         run: python3 scripts/publish_tav_release.py --publish
-
+    timeout-minutes: 10
   status:
     name: status / 回传 commit status 到 mino-tav（分支保护数据源）
     if: always()
-    needs: [rust, gates, ui, smoke, wasm, desktop, android, ios, release-meta, attach-mobile, publish-release]
+    needs:
+      - rust
+      - gates
+      - ui
+      - smoke
+      - wasm
+      - release-meta
+      - desktop
+      - android
+      - ios
+      - attach-mobile
+      - publish-release
+      - web
+      - extensions
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           repository: 694410194/mino-tav
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.release-meta.outputs.sha }}
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
@@ -622,12 +743,8 @@ jobs:
           GH_TOKEN: ${{ secrets.TAV_STATUS_TOKEN }}
           NEEDS_JSON: ${{ toJSON(needs) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          SHA=$(git rev-parse HEAD)
-          if echo "$NEEDS_JSON" | jq -e '[.[] | select(.result != "success" and .result != "skipped")] | length == 0' >/dev/null; then
-            STATE=success
-          else
-            STATE=failure
-          fi
-          echo "posting $STATE for $SHA"
-          gh api "repos/694410194/mino-tav/statuses/$SHA" -f state="$STATE" -f context=tav-build             -f target_url="$RUN_URL" -f description="mino-build 全端构建验证"
+          TAV_SOURCE_SHA: ${{ needs.release-meta.outputs.sha }}
+          TAV_RELEASE: ${{ inputs.release || false }}
+          TAV_EVENT: ${{ github.event_name }}
+        run: python3 scripts/post_build_status.py
+    timeout-minutes: 5
