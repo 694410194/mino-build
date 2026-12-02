@@ -565,7 +565,7 @@ jobs:
   attach-mobile:
     name: attach-mobile / release assets
     if: inputs.release
-    needs: [android, ios, desktop, release-meta]
+    needs: [android, ios, desktop, release-meta, rust]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
