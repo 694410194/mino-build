@@ -186,6 +186,7 @@ jobs:
         working-directory: tav
         run: |
           cargo install cargo-deny --locked
+          cargo deny fetch db index
           cargo deny check
       - name: gitleaks（密钥扫描）
         working-directory: tav
