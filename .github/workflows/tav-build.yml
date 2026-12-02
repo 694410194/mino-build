@@ -220,6 +220,8 @@ jobs:
       - working-directory: tav
         run: npm --prefix ui ci
       - working-directory: tav
+        run: npm --prefix ui audit --audit-level=high
+      - working-directory: tav
         run: npm --prefix ui run check
       - working-directory: tav
         run: npm --prefix ui run test
