@@ -321,12 +321,13 @@ jobs:
           node-version: lts/*
           cache: npm
           cache-dependency-path: tav/ui/package-lock.json
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node.js 24)
+        with:
+          path: ~/.local/share/fonts/tav-ci
+          key: tav-cjk-${{ runner.os }}-${{ hashFiles('tav/ci/fonts.json') }}
       - name: prepare browser fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fontconfig fonts-noto-cjk
-          fc-list :lang=zh family
-          test -n "$(fc-list :lang=zh family)"
+        working-directory: tav
+        run: python3 scripts/prepare_ci_fonts.py
       - working-directory: tav
         run: npm --prefix ui ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node.js 24)
@@ -386,12 +387,13 @@ jobs:
           node-version: lts/*
           cache: npm
           cache-dependency-path: tav/ui/package-lock.json
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node.js 24)
+        with:
+          path: ~/.local/share/fonts/tav-ci
+          key: tav-cjk-${{ runner.os }}-${{ hashFiles('tav/ci/fonts.json') }}
       - name: prepare browser fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fontconfig fonts-noto-cjk
-          fc-list :lang=zh family
-          test -n "$(fc-list :lang=zh family)"
+        working-directory: tav
+        run: python3 scripts/prepare_ci_fonts.py
       - working-directory: tav
         run: npm --prefix ui ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node.js 24)
