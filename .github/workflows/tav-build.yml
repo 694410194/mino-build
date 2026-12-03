@@ -341,6 +341,13 @@ jobs:
         run: npm --prefix ui run verify-group
       - working-directory: tav
         run: npm --prefix ui run verify-campaign-tail
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node.js 24)
+        if: always()
+        with:
+          name: browser-acceptance-${{ github.run_attempt }}-diagnostics
+          path: tav/tmp/browser-smoke/
+          if-no-files-found: warn
+          retention-days: 7
   extensions:
     name: st-ext / shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
