@@ -451,7 +451,9 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
-          cache-dependency-path: tav/apps/desktop/package-lock.json
+          cache-dependency-path: |
+            tav/ui/package-lock.json
+            tav/apps/desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ startsWith(matrix.platform, 'macos-') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
@@ -527,7 +529,9 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
-          cache-dependency-path: tav/apps/desktop/package-lock.json
+          cache-dependency-path: |
+            tav/ui/package-lock.json
+            tav/apps/desktop/package-lock.json
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -637,7 +641,9 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
-          cache-dependency-path: tav/apps/desktop/package-lock.json
+          cache-dependency-path: |
+            tav/ui/package-lock.json
+            tav/apps/desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
