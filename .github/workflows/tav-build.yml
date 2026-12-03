@@ -230,6 +230,8 @@ jobs:
       - working-directory: tav
         run: npm --prefix ui audit --audit-level=low
       - working-directory: tav
+        run: npm --prefix ui run lint:scripts
+      - working-directory: tav
         run: npm --prefix ui run check
       - name: Prepare pinned ST corpus for UI tests
         working-directory: tav
