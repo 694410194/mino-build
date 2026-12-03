@@ -458,6 +458,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: tav
+          key: ${{ matrix.name }}
       - name: install frontend dependencies
         working-directory: tav
         run: |
