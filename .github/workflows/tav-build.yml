@@ -231,6 +231,9 @@ jobs:
         run: npm --prefix ui audit --audit-level=low
       - working-directory: tav
         run: npm --prefix ui run check
+      - name: Prepare pinned ST corpus for UI tests
+        working-directory: tav
+        run: bash scripts/fetch-st-ext-corpus.sh
       - working-directory: tav
         run: npm --prefix ui run test
       - working-directory: tav
