@@ -233,6 +233,9 @@ jobs:
         run: npm --prefix ui run lint:scripts
       - working-directory: tav
         run: npm --prefix ui run check
+      - name: Material design contract and rejection regressions
+        working-directory: tav
+        run: python3 scripts/verify_material.py
       - name: Prepare pinned ST corpus for UI tests
         working-directory: tav
         run: bash scripts/fetch-st-ext-corpus.sh
@@ -336,6 +339,11 @@ jobs:
           path: tav/ui/dist
       - working-directory: tav
         run: npm --prefix ui run smoke
+      - name: Material public components and page-pattern browser acceptance
+        working-directory: tav
+        env:
+          MATERIAL_QA_OUT: ${{ github.workspace }}/tav/target/material-evidence
+        run: npm --prefix ui run material:visual
       - working-directory: tav
         run: npm --prefix ui run smoke-stscript
       - working-directory: tav
@@ -356,6 +364,14 @@ jobs:
           name: browser-acceptance-${{ github.run_attempt }}-diagnostics
           path: tav/tmp/browser-smoke/
           if-no-files-found: warn
+          retention-days: 7
+      - name: Material evidence including failures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node.js 24)
+        if: always()
+        with:
+          name: material-design-${{ github.run_attempt }}
+          path: tav/target/material-evidence/
+          if-no-files-found: error
           retention-days: 7
   extensions:
     name: st-ext / shard ${{ matrix.shard }}
