@@ -797,5 +797,3 @@ jobs:
           TAV_PACKAGES: ${{ inputs.release || inputs.packages }}
         run: python3 scripts/post_build_status.py
     timeout-minutes: 5
-
-# Protected publisher verification. Remove through the same PR path.
