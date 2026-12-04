@@ -1,0 +1,86 @@
+# Canonical workflow mirrored to mino-build/.github/workflows/deploy-quality.yml.
+name: deploy-quality
+run-name: deploy quality ${{ inputs.source_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full Git SHA in 694410194/mino-deploy
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: deploy-quality / committed source
+    if: github.repository == '694410194/mino-build' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: ${{ inputs.source_sha }}
+    steps:
+      - name: Validate private source revision
+        shell: bash
+        run: |
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::source_sha must be a full lowercase Git commit SHA"
+            exit 2
+          fi
+      - name: Check out public workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
+        with:
+          ref: ${{ github.sha }}
+          path: public-workflow
+          persist-credentials: false
+      - name: Read GitHub SSH host keys from the official API
+        id: github-hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          hosts=$(curl --fail --silent --show-error --max-time 20 --proto '=https' \
+            https://api.github.com/meta | jq -er \
+            '[.ssh_keys[] | select(test("^[a-z0-9-]+ [A-Za-z0-9+/=]+$"))] | select(length > 0) | .[] | "github.com " + .')
+          printf 'known_hosts<<HOST_KEYS\n%s\nHOST_KEYS\n' "$hosts" >> "$GITHUB_OUTPUT"
+      - name: Check out fixed private repository and revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
+        with:
+          repository: 694410194/mino-deploy
+          ref: ${{ inputs.source_sha }}
+          path: deploy-source
+          ssh-key: ${{ secrets.DEPLOY_QUALITY_SSH_KEY }}
+          ssh-known-hosts: ${{ steps.github-hosts.outputs.known_hosts }}
+          persist-credentials: false
+      - name: Run deployment regressions with a fresh, offline container
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git -C deploy-source rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          if ! cmp -s deploy-source/ci/deploy-quality.yml public-workflow/.github/workflows/deploy-quality.yml; then
+            echo "::error::The public workflow differs from ci/deploy-quality.yml at the selected source SHA"
+            exit 1
+          fi
+
+          work=$(mktemp -d "$RUNNER_TEMP/deploy-quality.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir "$work/source"
+          git -C deploy-source archive "$SOURCE_SHA" | tar -xf - -C "$work/source"
+
+          image="mino-deploy-quality:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker build --tag "$image" - <<'DOCKERFILE'
+          FROM docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+          RUN apt-get update \
+              && apt-get install -y --no-install-recommends bash curl git ca-certificates util-linux \
+              && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+
+          if ! docker run --rm --network none \
+            --mount "type=bind,source=$work/source,target=/repo,readonly" \
+            --workdir /repo --env MINO_SYNC_CONTAINER_FIXTURE=1 "$image" \
+            bash scripts/check-quality.sh > "$work/private-test.log" 2>&1; then
+            echo "::error::Deployment regressions failed at $SOURCE_SHA. Reproduce with scripts/check-quality.sh in the private checkout."
+            exit 1
+          fi
+          echo "Deployment regressions passed at $SOURCE_SHA"
