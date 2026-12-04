@@ -339,7 +339,7 @@ jobs:
           path: tav/ui/dist
       - working-directory: tav
         run: npm --prefix ui run smoke
-      - name: Material public components and page-pattern browser acceptance
+      - name: Material isolated component browser regressions
         working-directory: tav
         env:
           MATERIAL_QA_OUT: ${{ github.workspace }}/tav/target/material-evidence
