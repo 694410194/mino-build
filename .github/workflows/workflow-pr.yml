@@ -1,0 +1,17 @@
+name: Build workflow PR validation
+on:
+  pull_request:
+    branches: [master]
+permissions:
+  contents: read
+jobs:
+  workflow-syntax:
+    name: build-workflow-syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate public workflow files
+        run: docker run --rm --network none -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 .github/workflows/*.yml
