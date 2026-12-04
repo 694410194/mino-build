@@ -1,0 +1,11 @@
+name: Workflow protection negative control
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  harmless:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "fixture"
+        env:
+          INVALID_CONTEXT: ${{ unknown_protection_fixture.value }}
