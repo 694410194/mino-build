@@ -1,0 +1,187 @@
+# Canonical workflow mirrored to mino-build/.github/workflows/tav-registration-quality.yml.
+name: tav-registration-quality
+run-name: Tav registration API ${{ inputs.api_sha }} / service ${{ inputs.service_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_sha:
+        description: Full Git SHA in 694410194/mino-api
+        type: string
+        required: true
+      service_sha:
+        description: Full Git SHA in 694410194/mino-service
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  registration:
+    name: Tav registration / committed sources
+    if: github.repository == '694410194/mino-build' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      API_SHA: ${{ inputs.api_sha }}
+      SERVICE_SHA: ${{ inputs.service_sha }}
+      GOWORK: 'off'
+    services:
+      postgres:
+        image: postgres@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: tav_gateway
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d tav_gateway"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+        ports: [5432/tcp]
+      mysql:
+        image: mysql@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+        env:
+          MYSQL_ROOT_PASSWORD: fixture
+          MYSQL_ROOT_HOST: '%'
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+        ports: [3306/tcp]
+    steps:
+      - name: Validate both source revisions
+        shell: bash
+        run: |
+          if [[ ! "$API_SHA" =~ ^[0-9a-f]{40}$ || ! "$SERVICE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Supply two full lowercase Git commit SHAs"
+            exit 2
+          fi
+      - name: Read GitHub SSH host keys from the official API
+        id: github-hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          hosts=$(curl --fail --silent --show-error --max-time 20 --proto '=https' \
+            https://api.github.com/meta | jq -er \
+            '[.ssh_keys[] | select(test("^[a-z0-9-]+ [A-Za-z0-9+/=]+$"))] | select(length > 0) | .[] | "github.com " + .')
+          printf 'known_hosts<<HOST_KEYS\n%s\nHOST_KEYS\n' "$hosts" >> "$GITHUB_OUTPUT"
+      - name: Check out public workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: public-workflow
+          persist-credentials: false
+      - name: Check out fixed API repository and revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 694410194/mino-api
+          ref: ${{ inputs.api_sha }}
+          path: api-source
+          ssh-key: ${{ secrets.MINO_API_QUALITY_SSH_KEY }}
+          ssh-known-hosts: ${{ steps.github-hosts.outputs.known_hosts }}
+          persist-credentials: false
+      - name: Check out fixed service repository and revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 694410194/mino-service
+          ref: ${{ inputs.service_sha }}
+          path: service-source
+          ssh-key: ${{ secrets.MINO_SERVICE_QUALITY_SSH_KEY }}
+          ssh-known-hosts: ${{ steps.github-hosts.outputs.known_hosts }}
+          persist-credentials: false
+      - name: Verify and export commit snapshots
+        id: snapshots
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git -C api-source rev-parse HEAD)" == "$API_SHA" ]]
+          [[ "$(git -C service-source rev-parse HEAD)" == "$SERVICE_SHA" ]]
+          if ! cmp -s service-source/ci/tav-registration-quality.yml public-workflow/.github/workflows/tav-registration-quality.yml; then
+            echo "::error::Public workflow differs from the selected service commit"
+            exit 1
+          fi
+          work=$(mktemp -d "$RUNNER_TEMP/tav-registration-quality.XXXXXXXX")
+          mkdir "$work/api" "$work/service"
+          git -C api-source archive "$API_SHA" | tar -xf - -C "$work/api"
+          git -C service-source archive "$SERVICE_SHA" | tar -xf - -C "$work/service"
+          echo "work=$work" >> "$GITHUB_OUTPUT"
+      - name: Set up Go for the service
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ steps.snapshots.outputs.work }}/service/go.mod
+          cache: false
+      - name: Run service regressions and compile the HTTP contract client
+        shell: bash
+        env:
+          WORK: ${{ steps.snapshots.outputs.work }}
+          POSTGRES_ID: ${{ job.services.postgres.id }}
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          set -euo pipefail
+          docker exec "$POSTGRES_ID" createdb -U postgres tav_service
+          docker exec "$POSTGRES_ID" createdb -U postgres tav_gateway_lost_ack
+          docker exec "$POSTGRES_ID" createdb -U postgres tav_service_lost_ack
+          export TEST_TAV_POSTGRES_DSN="postgres://postgres:fixture@127.0.0.1:$POSTGRES_PORT/tav_service?sslmode=disable"
+          cd "$WORK/service"
+          if ! {
+            go test -json ./... -count=1 > "$WORK/service-tests.json" &&
+            jq -es 'map(select(.Action == "pass" and .Test != null) | .Test)
+              | index("TestTavBeginRecoversPartialFailures") != null and
+                index("TestTavBeginConcurrentRotationAndExpiry") != null' "$WORK/service-tests.json" > /dev/null &&
+            go build ./... &&
+            go test -c -o "$WORK/tav-contract-client" ./internal/platform
+          } > "$WORK/service-build.log" 2>&1; then
+            echo "::error::Service validation failed at $SERVICE_SHA. Reproduce from the private candidate."
+            exit 1
+          fi
+      - name: Set up Go for the API
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ steps.snapshots.outputs.work }}/api/go.mod
+          cache: false
+      - name: Verify the API across three databases and test the real two-repository HTTP protocol
+        shell: bash
+        env:
+          WORK: ${{ steps.snapshots.outputs.work }}
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          MYSQL_PORT: ${{ job.services.mysql.ports['3306'] }}
+        run: |
+          set -euo pipefail
+          export TEST_POSTGRES_DSN="postgres://postgres:fixture@127.0.0.1:$POSTGRES_PORT/postgres?sslmode=disable"
+          export TEST_MYSQL_DSN="root:fixture@tcp(127.0.0.1:$MYSQL_PORT)/?parseTime=true"
+          export TEST_MANAGE_USER_SEPARATE_LOG_DB=1
+          cd "$WORK/api"
+          mkdir -p web/dist
+          touch web/dist/index.html
+          for dialect in sqlite postgres mysql; do
+            if ! TEST_MANAGE_USER_DIALECT=$dialect go test -json ./controller -run '^TestTav(RegistrationSignupCredit|ControlledSessionReceipt)$' -count=1 > "$WORK/api-$dialect.json" 2> "$WORK/api-$dialect.log" ||
+              ! jq -es 'map(select(.Action == "pass" and .Test != null) | .Test)
+                | index("TestTavRegistrationSignupCredit") != null and
+                  index("TestTavControlledSessionReceipt") != null' "$WORK/api-$dialect.json" > /dev/null 2>&1; then
+              echo "::error::API signup regression failed on $dialect at $API_SHA"
+              exit 1
+            fi
+            echo "API signup passed on $dialect"
+          done
+          if ! go test -json ./router -run '^TestAccessTokenRouteRulesCoverEveryDashboardRoute$' -count=1 > "$WORK/api-routing.json" 2> "$WORK/api-routing.log" ||
+            ! jq -es 'any(.[]; .Test == "TestAccessTokenRouteRulesCoverEveryDashboardRoute" and .Action == "pass")' "$WORK/api-routing.json" > /dev/null 2>&1; then
+            echo "::error::API access token route coverage failed at $API_SHA"
+            exit 1
+          fi
+          [[ ! -e ./tav_signup_gateway_test.go ]]
+          cp "$WORK/service/ci/testdata/tav_signup_gateway_test.go" ./tav_signup_gateway_test.go
+          export TEST_TAV_SIGNUP_CLIENT="$WORK/tav-contract-client"
+          for fault in normal lost_ack; do
+            suffix=
+            export TEST_TAV_SIGNUP_DROP_LOGIN_ACK=0
+            if [[ "$fault" == lost_ack ]]; then
+              suffix=_lost_ack
+              export TEST_TAV_SIGNUP_DROP_LOGIN_ACK=1
+            fi
+            export SQL_DSN="postgres://postgres:fixture@127.0.0.1:$POSTGRES_PORT/tav_gateway$suffix?sslmode=disable"
+            export TEST_TAV_POSTGRES_DSN="postgres://postgres:fixture@127.0.0.1:$POSTGRES_PORT/tav_service$suffix?sslmode=disable"
+            if ! go test -json . -run '^TestTavSignupCrossRepository$' -count=1 > "$WORK/contract-$fault.json" 2> "$WORK/contract-$fault.log" ||
+              ! jq -es 'any(.[]; .Test == "TestTavSignupCrossRepository" and .Action == "pass")' "$WORK/contract-$fault.json" > /dev/null 2>&1; then
+              echo "::error::Real Tav signup/retry ($fault) failed at API $API_SHA and service $SERVICE_SHA"
+              exit 1
+            fi
+            echo "Real Tav signup/retry ($fault) passed at API $API_SHA and service $SERVICE_SHA"
+          done
