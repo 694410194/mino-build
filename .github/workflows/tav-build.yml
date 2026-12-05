@@ -520,7 +520,9 @@ jobs:
             tav/target/*/release/bundle/
           retention-days: 7
           if-no-files-found: error
-    timeout-minutes: 40
+    # The cold Intel release build was cancelled at 40m with rustc still running.
+    # Keep a bounded packaging budget; all compilation and acceptance gates remain mandatory.
+    timeout-minutes: 60
     if: inputs.release || inputs.packages
   android:
     name: android / apk release
@@ -559,11 +561,19 @@ jobs:
         with:
           workspaces: tav
       - name: NDK env (runner image exposes ANDROID_NDK_LATEST_HOME)
+        working-directory: tav
         run: |
           echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          test -d "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
-          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+          toolchain="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          test -d "$toolchain/sysroot"
+          api=$(node -p 'const api=require("./apps/desktop/src-tauri/tauri.conf.json").bundle.android.minSdkVersion; if(!Number.isSafeInteger(api)) throw Error("Explicit Android minSdkVersion required"); api')
+          for pair in aarch64-linux-android:aarch64-linux-android armv7-linux-androideabi:armv7a-linux-androideabi i686-linux-android:i686-linux-android x86_64-linux-android:x86_64-linux-android; do
+            rust_target="${pair%%:*}"
+            clang_target="${pair#*:}$api"
+            test -x "$toolchain/bin/$clang_target-clang"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_${rust_target//-/_}=--target=$clang_target --sysroot=$toolchain/sysroot" >> "$GITHUB_ENV"
+          done
           sudo apt-get update
           sudo apt-get install -y libclang-dev
       - name: install frontend dependencies
