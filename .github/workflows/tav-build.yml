@@ -566,6 +566,10 @@ jobs:
         run: |
           echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          test -d "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
       - name: install frontend dependencies
         working-directory: tav
         run: |
@@ -677,6 +681,14 @@ jobs:
       - name: tauri ios init
         working-directory: tav/apps/desktop
         run: npm run tauri -- ios init
+      - name: QuickJS bindings use the selected iOS SDK
+        run: |
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          libclang=$(dirname "$(xcrun --find clang)")/../lib
+          test -d "$sdk"
+          test -f "$libclang/libclang.dylib"
+          echo "LIBCLANG_PATH=$libclang" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$sdk" >> "$GITHUB_ENV"
       - name: render app icons
         working-directory: tav/apps/desktop
         shell: bash
