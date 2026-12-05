@@ -9,7 +9,7 @@ run-name: tav ${{ inputs.ref }} release=${{ inputs.release || false }} request=$
         required: false
         default: main
       release:
-        description: true=发版：版本高于其他 tag，已公开则拒绝，digest 一致才公开。false=只构建
+        description: true=准备发行草稿并校验资产；安装包验收后单独公开。false=只构建
         type: boolean
         required: false
         default: false
@@ -745,7 +745,7 @@ jobs:
           gh release upload "tav-v${VERSION}" "${files[@]}" --repo 694410194/mino-build --clobber
     timeout-minutes: 5
   publish-release:
-    name: publish-release / 资产齐了才公开
+    name: publish-release / 校验发行资产并保留草稿
     if: inputs.release
     needs:
       - release-meta
@@ -769,12 +769,12 @@ jobs:
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
-      - name: 公开这一版（缺资产就失败，草稿留着）
+      - name: 校验这一版（安装包验收前始终保留草稿）
         working-directory: tav
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAV_RELEASE_VERSION: ${{ needs.release-meta.outputs.version }}
-        run: python3 scripts/publish_tav_release.py --publish
+        run: python3 scripts/publish_tav_release.py --publish --dry-run
     timeout-minutes: 10
   status:
     name: status / 回传 commit status 到 mino-tav（分支保护数据源）
