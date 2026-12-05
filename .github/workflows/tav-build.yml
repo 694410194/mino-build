@@ -196,11 +196,7 @@ jobs:
           cargo deny check
       - name: gitleaks（密钥扫描）
         working-directory: tav
-        env:
-          GITLEAKS_VERSION: 8.24.0
-        run: |
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar xz gitleaks
-          ./gitleaks git --redact -v .
+        run: python3 scripts/check_secrets.py
       - working-directory: tav
         run: python3 scripts/post_build_status.py --self-test
     needs:
