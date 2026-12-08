@@ -224,6 +224,9 @@ jobs:
         run: npm --prefix ui audit --audit-level=low
       - working-directory: tav
         run: npm --prefix ui run lint:scripts
+      - name: Verify pinned Framework7 catalog and reuse boundaries
+        working-directory: tav
+        run: npm --prefix ui run framework7:check
       - working-directory: tav
         run: npm --prefix ui run check
       - name: Prepare pinned ST corpus for UI tests
