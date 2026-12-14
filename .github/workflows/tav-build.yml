@@ -724,7 +724,8 @@ jobs:
           path: mobile-dist/tav_*_ios.ipa
           retention-days: 14
           if-no-files-found: error
-    timeout-minutes: 40
+    # A cold Intel device build can still be compiling after 40 minutes.
+    timeout-minutes: 75
     if: inputs.release || inputs.packages
   attach-mobile:
     name: attach-mobile / release assets
