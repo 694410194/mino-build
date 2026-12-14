@@ -158,6 +158,15 @@ jobs:
       - name: 债务标记门禁（硬规则 12）
         working-directory: tav
         run: bash scripts/verify-debt.sh
+      - name: Set up Node for source checks
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (Node.js 24)
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: tav/ui/package-lock.json
+      - name: Install locked TypeScript parser for translation checks
+        working-directory: tav
+        run: npm --prefix ui ci --ignore-scripts
       - name: i18n 对账
         working-directory: tav
         run: python3 scripts/verify_i18n.py
@@ -180,10 +189,7 @@ jobs:
         working-directory: tav
         run: python3 scripts/publish_tav_release.py --self-test
       - name: ls-lint（文件/目录命名门禁）
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (Node.js 24)
-        with:
-          node-version: lts/*
-      - working-directory: tav
+        working-directory: tav
         run: npx --yes @ls-lint/ls-lint
       - name: cargo deny（许可/漏洞/源/重复）
         working-directory: tav
