@@ -297,6 +297,14 @@ jobs:
         run: npm --prefix ui ci
       - working-directory: tav
         run: npm --prefix ui run build
+      - name: Include verified product pages without replacing the app shell
+        working-directory: tav
+        run: |
+          python3 site/build_site.py
+          for entry in about docs download hub site-assets llms.txt robots.txt sitemap.xml; do
+            test ! -e "ui/dist/$entry"
+            cp -R "site/out/$entry" ui/dist/
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node.js 24)
         with:
           name: tav-pwa-dist
@@ -482,7 +490,7 @@ jobs:
             PY=python
           fi
           "$PY" ../../scripts/prepare_app_icon.py
-          npm run tauri -- icon src-tauri/icons/icon.src.svg -o src-tauri/icons --fit contain --ios-color "#0f1115"
+          npm run tauri -- icon src-tauri/icons/icon.src.svg -o src-tauri/icons --fit contain --ios-color "#392fff"
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1 (Node.js 24)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -590,7 +598,7 @@ jobs:
             PY=python
           fi
           "$PY" ../../scripts/prepare_app_icon.py
-          npm run tauri -- icon src-tauri/icons/icon.src.svg -o src-tauri/icons --fit contain --ios-color "#0f1115"
+          npm run tauri -- icon src-tauri/icons/icon.src.svg -o src-tauri/icons --fit contain --ios-color "#392fff"
       - name: tauri android build (release apk)
         working-directory: tav/apps/desktop
         run: npm run tauri -- android build --apk
@@ -696,7 +704,7 @@ jobs:
             PY=python
           fi
           "$PY" ../../scripts/prepare_app_icon.py
-          npm run tauri -- icon src-tauri/icons/icon.src.svg -o src-tauri/icons --fit contain --ios-color "#0f1115"
+          npm run tauri -- icon src-tauri/icons/icon.src.svg -o src-tauri/icons --fit contain --ios-color "#392fff"
       - name: tauri ios build (device ipa, no Apple signing)
         working-directory: tav/apps/desktop
         run: npm run tauri -- ios build --no-sign
