@@ -200,7 +200,7 @@ jobs:
       - release-meta
     timeout-minutes: 12
   ui:
-    name: ui / svelte-check+build
+    name: ui / TypeScript+build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
@@ -224,9 +224,9 @@ jobs:
         run: npm --prefix ui audit --audit-level=low
       - working-directory: tav
         run: npm --prefix ui run lint:scripts
-      - name: Verify pinned Framework7 catalog and reuse boundaries
+      - name: Verify pinned Ionic catalog and reuse boundaries
         working-directory: tav
-        run: npm --prefix ui run framework7:check
+        run: npm --prefix ui run ionic:check
       - working-directory: tav
         run: npm --prefix ui run check
       - name: Prepare pinned ST corpus for UI tests
