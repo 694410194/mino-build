@@ -53,13 +53,13 @@ jobs:
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - id: v
         working-directory: tav
-        run: echo "version=$(node -p "JSON.parse(require('fs').readFileSync('apps/desktop/src-tauri/tauri.conf.json','utf8')).version")" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(node -p "JSON.parse(require('fs').readFileSync('apps/electron/package.json','utf8')).version")" >> "$GITHUB_OUTPUT"
       - name: 发版版本必须高于已有 tag
         if: inputs.release
         working-directory: tav
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 scripts/publish_tav_release.py --check apps/desktop/src-tauri/tauri.conf.json
+        run: python3 scripts/publish_tav_release.py --check apps/electron/package.json
     timeout-minutes: 5
   rust:
     name: rust / fmt+clippy+test
@@ -72,18 +72,6 @@ jobs:
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
-      - name: install dependencies（tav-host 链接 webkit）
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libasound2-dev
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (Node.js 24)
-        with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: tav/ui/package-lock.json
-      - name: build ui（host generate_context 需要 ui/dist）
-        working-directory: tav
-        run: npm --prefix ui ci && npm --prefix ui run build
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -93,14 +81,9 @@ jobs:
       - working-directory: tav
         run: cargo fmt --all --check
       - working-directory: tav
-        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
+        run: cargo clippy --workspace --locked --all-targets --keep-going -- -D warnings
       - working-directory: tav
-        run: cargo test --workspace
-      - name: ST golden 对齐闸（prompt 捕获重录 + st_diff 硬失败——fixtures/st/README 分歧钉版）
-        working-directory: tav
-        run: |
-          cargo test -p tav-store --test prompt_capture
-          python3 scripts/st_diff.py --golden target/prompt-snapshots/ours-st-aligned.json fixtures/st/st-basic.json fixtures/st/st-golden-expect.json
+        run: cargo test --workspace --locked
     needs:
       - release-meta
     timeout-minutes: 20
@@ -150,11 +133,6 @@ jobs:
       - name: include 引用存活门禁（编译期死链静态闸）
         working-directory: tav
         run: python3 scripts/verify_includes.py
-      - name: Stores 初始化完整性闸（C-链盲区漂移）
-        working-directory: tav
-        run: python3 scripts/verify_stores_init.py
-      - working-directory: tav
-        run: python3 scripts/verify_jsapi_positional.py
       - name: 债务标记门禁（硬规则 12）
         working-directory: tav
         run: bash scripts/verify-debt.sh
@@ -164,18 +142,29 @@ jobs:
           node-version: lts/*
           cache: npm
           cache-dependency-path: tav/ui/package-lock.json
-      - name: Install locked TypeScript parser for translation checks
+      - name: Install locked TypeScript and naming tools
         working-directory: tav
         run: npm --prefix ui ci --ignore-scripts
       - name: i18n 对账
         working-directory: tav
         run: python3 scripts/verify_i18n.py
-      - name: installer inputs and template version
+      - name: verify desktop icon source
         working-directory: tav
-        run: node scripts/prepare-windows-installer.mjs
-      - name: MCP network_guard 对账闸
+        run: python3 scripts/prepare_app_icon.py --check
+      - name: Check storage and desktop MCP boundaries
         working-directory: tav
-        run: python3 scripts/verify_mcp_guard.py
+        run: node ui/scripts/client-boundaries.mjs
+      - name: Compare offline handbook chapters with sources
+        working-directory: tav
+        run: node ui/scripts/spec-handbook.mjs --check
+      - name: Read the offline handbook in Chrome
+        working-directory: tav
+        run: node scripts/study/handbook.mjs
+      - working-directory: tav
+        run: python3 scripts/verify_jsapi_positional.py
+      - name: TPG source and delivery checks
+        working-directory: tav
+        run: python3 scripts/test_plugin_delivery.py
       - name: 官方预置包完整性+原创性闸（P6）
         working-directory: tav
         run: python3 scripts/verify_official_data.py
@@ -190,7 +179,7 @@ jobs:
         run: python3 scripts/publish_tav_release.py --self-test
       - name: ls-lint（文件/目录命名门禁）
         working-directory: tav
-        run: npx --yes @ls-lint/ls-lint
+        run: node ui/node_modules/@ls-lint/ls-lint/bin/cli.js
       - name: cargo deny（许可/漏洞/源/重复）
         working-directory: tav
         run: |
@@ -206,7 +195,7 @@ jobs:
       - release-meta
     timeout-minutes: 12
   ui:
-    name: ui / TypeScript+build
+    name: ui / TypeScript and tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
@@ -223,11 +212,19 @@ jobs:
           cache-dependency-path: tav/ui/package-lock.json
       - working-directory: tav
         run: npm --prefix ui ci
-      - name: engine-api 方法契约闸（多文件 dispatch 扫描）
+      - name: Check shared client commands and UI calls
         working-directory: tav
         run: python3 scripts/verify_contract.py
       - working-directory: tav
         run: npm --prefix ui audit --audit-level=low
+      - name: Check Electron host and pinned dependencies
+        working-directory: tav
+        run: |
+          npm --prefix apps/electron ci --ignore-scripts
+          npm --prefix apps/electron audit --audit-level=low
+          node ui/node_modules/typescript/bin/tsc -p apps/electron
+          node --test apps/electron/mcp.test.mjs
+          node --test apps/electron/package-content.test.mjs
       - working-directory: tav
         run: npm --prefix ui run lint:scripts
       - name: Verify pinned Ionic catalog and reuse boundaries
@@ -241,12 +238,15 @@ jobs:
       - working-directory: tav
         run: npm --prefix ui run test:gate
       - working-directory: tav
-        run: npm --prefix ui run build
+        run: python3 scripts/st_diff.py --selftest
+      - name: Compare outgoing story request with pinned ST sample
+        working-directory: tav
+        run: python3 scripts/st_diff.py --golden target/prompt-snapshots/ours-st-aligned.json fixtures/st/st-basic.json fixtures/st/st-golden-expect.json
     needs:
       - release-meta
     timeout-minutes: 10
   wasm:
-    name: wasm32 / core+store+host
+    name: wasm32 / document extraction
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
@@ -264,12 +264,14 @@ jobs:
         with:
           workspaces: tav
       - working-directory: tav
-        run: cargo clippy --lib -p tav-core -p tav-store-wasm -p tav-wasm-host -p tav-jsapi --target wasm32-unknown-unknown -- -D warnings
+        run: cargo clippy --lib --locked -p tav-wasm-documents --target wasm32-unknown-unknown -- -D warnings
     needs:
       - release-meta
     timeout-minutes: 10
   web:
-    name: web / build wasm+frontend once
+    env:
+      TAV_BUILD_RUN: ${{ github.run_id }}
+    name: web / shared frontend and document decoder
     runs-on: ubuntu-latest
     needs:
       - release-meta
@@ -351,15 +353,15 @@ jobs:
       - working-directory: tav
         run: npm --prefix ui run smoke-input
       - working-directory: tav
-        run: npm --prefix ui run verify-swipe
+        run: npm --prefix ui run smoke-author
       - working-directory: tav
-        run: npm --prefix ui run verify-chatfiles
+        run: npm --prefix ui run smoke-phone
+      - working-directory: tav
+        run: npm --prefix ui run verify-onboarding
       - working-directory: tav
         run: npm --prefix ui run verify-branch
       - working-directory: tav
-        run: npm --prefix ui run verify-group
-      - working-directory: tav
-        run: npm --prefix ui run verify-campaign-tail
+        run: npm --prefix ui run verify-device
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node.js 24)
         if: always()
         with:
@@ -422,30 +424,21 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   desktop:
-    name: desktop / ${{ matrix.name }}
+    env:
+      TAV_BUILD_RUN: ${{ github.run_id }}
+    name: Electron / ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: macos-aarch64
-            platform: macos-15-intel
-            args: --target aarch64-apple-darwin
-          - name: macos-x86_64
-            platform: macos-15-intel
-            args: --target x86_64-apple-darwin
-          - name: ubuntu
-            platform: ubuntu-22.04
-            args: ''
-          - name: windows
-            platform: windows-latest
-            args: ''
+          - {name: macos-aarch64, platform: macos-15-intel, arch: arm64}
+          - {name: macos-x86_64, platform: macos-15-intel, arch: x64}
+          - {name: ubuntu, platform: ubuntu-22.04, arch: x64}
+          - {name: windows, platform: windows-latest, arch: x64}
     runs-on: ${{ matrix.platform }}
-    needs:
-      - release-meta
-      - rust
-      - gates
-      - ui
-      - wasm
+    needs: [release-meta, rust, gates, ui, wasm, web]
+    if: inputs.release || inputs.packages
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
         with:
@@ -454,83 +447,49 @@ jobs:
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
-      - name: install dependencies (ubuntu only)
-        if: matrix.name == 'ubuntu'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libasound2-dev patchelf xdg-utils
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (Node.js 24)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: lts/*
           cache: npm
           cache-dependency-path: |
             tav/ui/package-lock.json
-            tav/apps/desktop/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+            tav/apps/electron/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          targets: ${{ startsWith(matrix.platform, 'macos-') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: tav
-          key: ${{ matrix.name }}
-      - name: install frontend dependencies
-        working-directory: tav
-        run: |
-          npm --prefix ui ci
-          npm --prefix ui run build
-          npm --prefix apps/desktop ci
-      - name: render app icons
-        working-directory: tav/apps/desktop
-        shell: bash
-        run: |
-          set -euo pipefail
-          if command -v python3 >/dev/null 2>&1 && python3 -c "import sys"; then
-            PY=python3
-          else
-            PY=python
-          fi
-          "$PY" ../../scripts/prepare_app_icon.py
-          npm run tauri -- icon src-tauri/icons/icon.src.svg -o src-tauri/icons --fit contain --ios-color "#392fff"
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1 (Node.js 24)
+          name: tav-pwa-dist
+          path: tav/ui/dist
+      - working-directory: tav
+        run: npm --prefix ui ci
+      - working-directory: tav
+        run: npm --prefix apps/electron ci
+      - working-directory: tav
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          projectPath: tav/apps/desktop
-          args: ${{ matrix.args }}
-          tagName: ${{ inputs.release && format('tav-v{0}', needs.release-meta.outputs.version) || '' }}
-          releaseName: ${{ inputs.release && format('tav v{0}', needs.release-meta.outputs.version) || '' }}
-          releaseCommitish: ${{ github.event.repository.default_branch }}
-          releaseBody: |
-            Product source: 694410194/mino-tav@${{ needs.release-meta.outputs.sha }}
-            Build workflow: 694410194/mino-build@${{ github.sha }}
-            Build run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          releaseDraft: true
-          prerelease: false
-      - name: upload bundles（安装包产物——release 实测物料）
+          TAV_UPDATE_FEED: ${{ matrix.name == 'windows' && vars.TAV_WINDOWS_UPDATE_FEED || '' }}
+        run: npm --prefix apps/electron run package -- --arch=${{ matrix.arch }}
+      - working-directory: tav
+        if: matrix.name == 'windows'
+        run: npm --prefix apps/electron run make -- --from-package --arch=${{ matrix.arch }}
+      - working-directory: tav
+        if: matrix.name == 'windows'
+        run: python scripts/publish_tav_release.py --windows apps/electron/dist/make/squirrel.windows/x64
+      - working-directory: tav/apps/electron/dist
+        if: matrix.name != 'windows'
+        shell: bash
+        run: tar -czf "../tav_${{ needs.release-meta.outputs.version }}_${{ matrix.name }}.tar.gz" Xingyue-*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node.js 24)
         with:
           name: desktop-${{ matrix.name }}
-          path: |
-            tav/target/release/bundle/
-            tav/target/*/release/bundle/
-          retention-days: 7
+          path: ${{ matrix.name == 'windows' && 'tav/apps/electron/dist/make/squirrel.windows/x64/' || 'tav/apps/electron/tav_*.tar.gz' }}
           if-no-files-found: error
-    # The cold Intel release build was cancelled at 40m with rustc still running.
-    # Keep a bounded packaging budget; all compilation and acceptance gates remain mandatory.
-    timeout-minutes: 60
-    if: inputs.release || inputs.packages
+          retention-days: 7
   android:
-    name: android / apk release
-    needs:
-      - release-meta
-      - rust
-      - gates
-      - ui
-      - wasm
+    env:
+      TAV_BUILD_RUN: ${{ github.run_id }}
     runs-on: ubuntu-latest
+    needs: [release-meta, rust, gates, ui, wasm, web]
+    if: inputs.release || inputs.packages
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
         with:
@@ -539,122 +498,47 @@ jobs:
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (Node.js 24)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: lts/*
           cache: npm
-          cache-dependency-path: |
-            tav/ui/package-lock.json
-            tav/apps/desktop/package-lock.json
+          cache-dependency-path: tav/ui/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: tav-pwa-dist
+          path: tav/ui/dist
+      - working-directory: tav
+        run: npm --prefix ui ci
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '25'
+          java-version: '21'
           cache: gradle
-          cache-dependency-path: tav/apps/desktop/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: tav
-      - name: NDK env (runner image exposes ANDROID_NDK_LATEST_HOME)
-        working-directory: tav
-        run: |
-          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          toolchain="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64"
-          test -d "$toolchain/sysroot"
-          api=$(node -p 'const api=require("./apps/desktop/src-tauri/tauri.conf.json").bundle.android.minSdkVersion; if(!Number.isSafeInteger(api)) throw Error("Explicit Android minSdkVersion required"); api')
-          for pair in aarch64-linux-android:aarch64-linux-android armv7-linux-androideabi:armv7a-linux-androideabi i686-linux-android:i686-linux-android x86_64-linux-android:x86_64-linux-android; do
-            rust_target="${pair%%:*}"
-            clang_target="${pair#*:}$api"
-            test -x "$toolchain/bin/$clang_target-clang"
-            echo "BINDGEN_EXTRA_CLANG_ARGS_${rust_target//-/_}=--target=$clang_target --sysroot=$toolchain/sysroot" >> "$GITHUB_ENV"
-          done
-          sudo apt-get update
-          sudo apt-get install -y libclang-dev
-      - name: install frontend dependencies
-        working-directory: tav
-        run: |
-          npm --prefix ui ci
-          npm --prefix ui run build
-          npm --prefix apps/desktop ci
-      - name: require android signing secret
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: test -n "$ANDROID_KEYSTORE_BASE64"
-      - name: tauri android init
-        working-directory: tav/apps/desktop
-        run: npm run tauri -- android init
-      - name: render app icons
-        working-directory: tav/apps/desktop
-        shell: bash
+          cache-dependency-path: tav/ui/android/**/*.gradle
+      - working-directory: tav
+        run: npm --prefix ui run native:sync -- android
+      - working-directory: tav/ui/android
         run: |
           set -euo pipefail
-          if command -v python3 >/dev/null 2>&1 && python3 -c "import sys"; then
-            PY=python3
-          else
-            PY=python
-          fi
-          "$PY" ../../scripts/prepare_app_icon.py
-          npm run tauri -- icon src-tauri/icons/icon.src.svg -o src-tauri/icons --fit contain --ios-color "#392fff"
-      - name: tauri android build (release apk)
-        working-directory: tav/apps/desktop
-        run: npm run tauri -- android build --apk
-      - name: sign apk and stage
-        working-directory: tav/apps/desktop
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          bt=$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)
-          unsigned=
-          while IFS= read -r f; do
-            case "$f" in
-              *release-unsigned*.apk) unsigned=$f; break ;;
-            esac
-          done < <(find src-tauri/gen/android -name '*.apk')
-          if [ -z "$unsigned" ]; then
-            while IFS= read -r f; do
-              case "$f" in
-                *release*.apk) unsigned=$f; break ;;
-              esac
-            done < <(find src-tauri/gen/android -name '*.apk')
-          fi
-          test -n "$unsigned"
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/tav.jks"
-          aligned="$RUNNER_TEMP/tav-aligned.apk"
-          "$bt/zipalign" -p -f 4 "$unsigned" "$aligned"
-          ver=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version")
-          out="$GITHUB_WORKSPACE/mobile-dist/tav_${ver}_android.apk"
-          mkdir -p "$GITHUB_WORKSPACE/mobile-dist"
-          "$bt/apksigner" sign --ks "$RUNNER_TEMP/tav.jks" --ks-key-alias "$ANDROID_KEY_ALIAS" \
-            --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" --key-pass "pass:$ANDROID_KEY_PASSWORD" \
-            --out "$out" "$aligned"
-          "$bt/apksigner" verify "$out"
-      - name: upload apk
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node.js 24)
+          sdkmanager 'platforms;android-36' 'build-tools;36.1.0'
+          bash gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "tav_${{ needs.release-meta.outputs.version }}_android.apk"
+      - working-directory: tav
+        run: node ui/scripts/stage-native.mjs --verify android ui/android/tav_${{ needs.release-meta.outputs.version }}_android.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
         with:
           name: mobile-android
-          path: mobile-dist/tav_*_android.apk
-          retention-days: 14
+          path: tav/ui/android/tav_*_android.apk
           if-no-files-found: error
-    timeout-minutes: 40
-    if: inputs.release || inputs.packages
+          retention-days: 7
   ios:
-    name: ios / device ipa
-    needs:
-      - release-meta
-      - rust
-      - gates
-      - ui
-      - wasm
+    env:
+      TAV_BUILD_RUN: ${{ github.run_id }}
     runs-on: macos-15-intel
+    needs: [release-meta, rust, gates, ui, wasm, web]
+    if: inputs.release || inputs.packages
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
         with:
@@ -663,104 +547,65 @@ jobs:
           ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
           path: tav
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (Node.js 24)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: lts/*
           cache: npm
-          cache-dependency-path: |
-            tav/ui/package-lock.json
-            tav/apps/desktop/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+          cache-dependency-path: tav/ui/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          targets: aarch64-apple-ios
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: tav
-      - name: install frontend dependencies
-        working-directory: tav
-        run: |
-          npm --prefix ui ci
-          npm --prefix ui run build
-          npm --prefix apps/desktop ci
-      - name: tauri ios init
-        working-directory: tav/apps/desktop
-        run: npm run tauri -- ios init
-      - name: QuickJS bindings use the selected iOS SDK
-        run: |
-          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
-          libclang=$(dirname "$(xcrun --find clang)")/../lib
-          test -d "$sdk"
-          test -f "$libclang/libclang.dylib"
-          echo "LIBCLANG_PATH=$libclang" >> "$GITHUB_ENV"
-          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$sdk" >> "$GITHUB_ENV"
-      - name: render app icons
-        working-directory: tav/apps/desktop
-        shell: bash
+          name: tav-pwa-dist
+          path: tav/ui/dist
+      - working-directory: tav
+        run: npm --prefix ui ci
+      - working-directory: tav
+        run: npm --prefix ui run native:sync -- ios
+      - working-directory: tav/ui/ios/App
         run: |
           set -euo pipefail
-          if command -v python3 >/dev/null 2>&1 && python3 -c "import sys"; then
-            PY=python3
-          else
-            PY=python
-          fi
-          "$PY" ../../scripts/prepare_app_icon.py
-          npm run tauri -- icon src-tauri/icons/icon.src.svg -o src-tauri/icons --fit contain --ios-color "#392fff"
-      - name: tauri ios build (device ipa, no Apple signing)
-        working-directory: tav/apps/desktop
-        run: npm run tauri -- ios build --no-sign
-      - name: stage ipa
-        working-directory: tav/apps/desktop
-        run: |
-          set -euo pipefail
-          ipa=
-          while IFS= read -r f; do
-            ipa=$f
-            break
-          done < <(find src-tauri/gen -name '*.ipa')
-          if [ -z "$ipa" ]; then
-            echo "no ipa under src-tauri/gen" >&2
-            find src-tauri/gen -type f | head
-            exit 1
-          fi
-          ver=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version")
-          mkdir -p "$GITHUB_WORKSPACE/mobile-dist"
-          cp "$ipa" "$GITHUB_WORKSPACE/mobile-dist/tav_${ver}_ios.ipa"
-      - name: upload ipa
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node.js 24)
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos -derivedDataPath output CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          mv output/Build/Products/Release-iphoneos/App.app Payload/
+          ditto -c -k --keepParent Payload "tav_${{ needs.release-meta.outputs.version }}_ios.ipa"
+      - working-directory: tav
+        run: node ui/scripts/stage-native.mjs --verify ios ui/ios/App/tav_${{ needs.release-meta.outputs.version }}_ios.ipa
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
         with:
           name: mobile-ios
-          path: mobile-dist/tav_*_ios.ipa
-          retention-days: 14
+          path: tav/ui/ios/App/tav_*_ios.ipa
           if-no-files-found: error
-    # A cold Intel device build can still be compiling after 40 minutes.
-    timeout-minutes: 75
-    if: inputs.release || inputs.packages
+          retention-days: 7
   attach-mobile:
-    name: attach-mobile / release assets
+    name: Assemble private review draft
     if: inputs.release
-    needs:
-      - release-meta
-      - android
-      - ios
-      - desktop
-      - rust
+    needs: [release-meta, android, ios, desktop, rust, smoke, extensions]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node.js 24)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
         with:
-          pattern: mobile-*
+          repository: 694410194/mino-tav
+          ref: ${{ needs.release-meta.outputs.sha }}
+          ssh-key: ${{ secrets.TAV_BUILD_SSH_KEY }}
+          ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
+          path: tav
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: '{mobile,desktop}-*'
           merge-multiple: true
-          path: mobile
-      - name: upload apk and ipa onto the draft release
+          path: packages
+      - name: Verify and stage private binaries
+        working-directory: tav
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.release-meta.outputs.version }}
-        run: |
-          set -euo pipefail
-          mapfile -d '' -t files < <(find mobile -type f \( -name '*.apk' -o -name '*.ipa' \) -print0)
-          test "${#files[@]}" -gt 0
-          gh release upload "tav-v${VERSION}" "${files[@]}" --repo 694410194/mino-build --clobber
-    timeout-minutes: 5
+          PRODUCT_SHA: ${{ needs.release-meta.outputs.sha }}
+          BUILD_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          SIGNING_KEY: ${{ secrets.TAV_REVIEW_SIGNING_KEY }}
+          TAV_REVIEW_PUBLIC_KEY_SHA256: ${{ vars.TAV_REVIEW_PUBLIC_KEY_SHA256 }}
+        run: python3 scripts/publish_tav_release.py --stage ../packages
   publish-release:
     name: publish-release / 校验发行资产并保留草稿
     if: inputs.release
@@ -791,6 +636,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAV_RELEASE_VERSION: ${{ needs.release-meta.outputs.version }}
+          PRODUCT_SHA: ${{ needs.release-meta.outputs.sha }}
+          BUILD_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          TAV_REVIEW_PUBLIC_KEY_SHA256: ${{ vars.TAV_REVIEW_PUBLIC_KEY_SHA256 }}
         run: python3 scripts/publish_tav_release.py --publish --dry-run
     timeout-minutes: 10
   status:
