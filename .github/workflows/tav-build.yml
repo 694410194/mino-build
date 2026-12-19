@@ -543,6 +543,22 @@ jobs:
       - working-directory: tav/ui/android
         run: |
           set -euo pipefail
+          sdk_root=''
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "$sdk_root" ]; then
+            echo 'Android SDK root is not configured' >&2
+            exit 1
+          fi
+          sdkmanager_bin=''
+          sdkmanager_bin="$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+          if [ -z "$sdkmanager_bin" ]; then
+            echo "sdkmanager is missing under $sdk_root/cmdline-tools" >&2
+            exit 1
+          fi
+          sdkmanager_dir=''
+          sdkmanager_dir="$(dirname "$sdkmanager_bin")"
+          export PATH="$sdkmanager_dir:$sdk_root/platform-tools:$PATH"
+          command -v sdkmanager
           sdkmanager 'platforms;android-36' 'build-tools;36.1.0'
           bash gradlew assembleRelease
           cp app/build/outputs/apk/release/app-release-unsigned.apk "tav_${{ needs.release-meta.outputs.version }}_android.apk"
