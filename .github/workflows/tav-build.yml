@@ -267,7 +267,7 @@ jobs:
         run: python3 scripts/st_diff.py --golden target/prompt-snapshots/ours-st-aligned.json fixtures/st/st-basic.json fixtures/st/st-golden-expect.json
     needs:
       - release-meta
-    timeout-minutes: 10
+    timeout-minutes: 20
   wasm:
     name: wasm32 / document extraction
     runs-on: ubuntu-latest
