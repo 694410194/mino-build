@@ -51,6 +51,29 @@ jobs:
       - id: source
         working-directory: tav
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Verify Electron/Capacitor source contract
+        working-directory: tav
+        shell: bash
+        run: |
+          set -euo pipefail
+          required=(
+            ci/tav-build.yml
+            apps/electron/package.json
+            apps/electron/package-lock.json
+            ui/scripts/client-boundaries.mjs
+            ui/capacitor.config.ts
+          )
+          missing=()
+          for path in "${required[@]}"; do
+            if [[ ! -f "$path" ]]; then
+              missing+=("$path")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            printf 'Tav source %s is not the Electron/Capacitor delivery commit. Missing files:\n' "$(git rev-parse HEAD)" >&2
+            printf '  %s\n' "${missing[@]}" >&2
+            exit 1
+          fi
       - id: v
         working-directory: tav
         run: echo "version=$(node -p "JSON.parse(require('fs').readFileSync('apps/electron/package.json','utf8')).version")" >> "$GITHUB_OUTPUT"
