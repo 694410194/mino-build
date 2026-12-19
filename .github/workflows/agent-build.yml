@@ -87,4 +87,4 @@ jobs:
           if-no-files-found: error
       - name: Record source and tooling revisions
         run: |
-          printf 'Agent `%s` · plugins `%s` · build `%s` · %s\n' "$SOURCE_SHA" "$PLUGINS_SHA" "$GITHUB_SHA" "$TARGET" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Agent %s · plugins %s · build %s · %s\n' "$SOURCE_SHA" "$PLUGINS_SHA" "$GITHUB_SHA" "$TARGET" >> "$GITHUB_STEP_SUMMARY"
