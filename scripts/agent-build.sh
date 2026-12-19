@@ -27,6 +27,7 @@ if [[ "$TARGET" == checks ]]; then
   gate build pnpm run build
   gate notices pnpm run verify-third-party-notices
   gate regression pnpm exec vitest run --maxWorkers=2 \
+    scripts/verify-package-dependencies.spec.ts \
     packages/client/ui-conversation/tests packages/client/ui-primitives/tests/markdown \
     packages/client/ui-primitives/tests/code- packages/host/webserver/tests/webserver.spec.ts \
     packages/client/remote-connection/tests/pairing-service.host.spec.ts \
@@ -34,7 +35,7 @@ if [[ "$TARGET" == checks ]]; then
     apps/desktop/tests/desktop-rollout.spec.ts apps/desktop/tests/desktop-rollback.spec.ts
   exit 0
 fi
-gate plugins pnpm --dir mino-plugins install --frozen-lockfile
+# package-target.ts owns frozen installs for the plugin workspace and standalone packages.
 cat > "src/apps/desktop/.env.$platform" <<'ENV'
 DSH_DESKTOP_APP_ID=baby.mino.desktop
 DSH_DESKTOP_AUTO_UPDATE_ENV=production

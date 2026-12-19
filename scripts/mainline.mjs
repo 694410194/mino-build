@@ -70,11 +70,21 @@ function api(path, payload) {
   }))
 }
 
-export function dispatch(product, resolve = tip, request = api) {
-  const plan = plans[product]
+function reviewedHeads(product, resolve) {
   if (!Object.hasOwn(plans, product)) throw Error('Unknown product')
-  const heads = plan.keys.map(resolve)
+  const heads = plans[product].keys.map(resolve)
   if (!heads.every(value => /^[a-f0-9]{40}$/.test(value))) throw Error('Invalid remote commit')
+  return heads
+}
+
+export function verifyDesktop(source, plugins, resolve = tip) {
+  const [current, dependencies] = reviewedHeads('agent', resolve)
+  if (source !== current || plugins !== dependencies) throw Error('Desktop or plugin revision differs from reviewed mainline')
+}
+
+export function dispatch(product, resolve = tip, request = api) {
+  const heads = reviewedHeads(product, resolve)
+  const plan = plans[product]
   const { workflow } = plan
   const prefix = plan.title(heads)
   const { workflow_runs: runs } = request(workflow + '/runs?branch=master&event=workflow_dispatch&per_page=30')
@@ -94,6 +104,11 @@ export function dispatch(product, resolve = tip, request = api) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv[2] === 'verify-desktop') {
+    verifyDesktop(process.env.SOURCE_SHA, process.env.PLUGINS_SHA)
+    process.exit(0)
+  }
+  if (process.argv.length !== 2) throw Error('Unknown command')
   for (const key of Object.keys(plans)) {
     try {
       const { id, state } = dispatch(key)

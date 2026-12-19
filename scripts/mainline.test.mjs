@@ -1,10 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { dispatch } from './mainline.mjs'
+import { dispatch, verifyDesktop } from './mainline.mjs'
 
 const sha = 'a'.repeat(40)
 const other = '2'.repeat(40)
 const resolve = key => ['plugins','service'].includes(key) ? other : sha
+test('only the complete reviewed desktop and plugin pair may start a build', () => {
+  verifyDesktop(sha, other, resolve)
+  assert.throws(() => verifyDesktop(sha, sha, resolve), /mainline/)
+  assert.throws(() => verifyDesktop(other, other, resolve), /mainline/)
+  assert.throws(() => verifyDesktop(sha, other, () => { throw Error('offline') }), /offline/)
+})
 const run = {
   id: 68, head_branch: 'master', path: '.github/workflows/tav-build.yml',
   event: 'workflow_dispatch', display_title: 'tav ' + sha + ' release=false request=manual',
