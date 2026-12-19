@@ -19,8 +19,24 @@ concurrency:
   group: agent-${{ inputs.source_sha }}-${{ inputs.plugins_sha }}-${{ inputs.packages }}
   cancel-in-progress: false
 jobs:
-  build:
+  revisions:
     if: github.repository == '694410194/mino-build' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check both mainline tips before starting the platform matrix
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PLUGINS_SHA: ${{ inputs.plugins_sha }}
+          MAC_BUILD_SSH_KEY: ${{ secrets.MAC_BUILD_SSH_KEY }}
+          MAC_BUILD_KNOWN_HOSTS: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
+        run: node scripts/mainline.mjs verify-desktop
+  build:
+    needs: revisions
     name: Agent / ${{ matrix.target }}
     strategy:
       fail-fast: false
@@ -36,9 +52,6 @@ jobs:
       PLUGINS_SHA: ${{ inputs.plugins_sha }}
       TARGET: ${{ matrix.target }}
     steps:
-      - name: Validate source identifiers
-        run: |
-          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$PLUGINS_SHA" =~ ^[0-9a-f]{40}$ ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -46,7 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: 694410194/mino-agent
-          ref: master
+          ref: ${{ inputs.source_sha }}
           path: src
           ssh-key: ${{ secrets.MAC_BUILD_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
@@ -55,7 +68,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: 694410194/mino-plugins
-          ref: main
+          ref: ${{ inputs.plugins_sha }}
           path: mino-plugins
           persist-credentials: false
       - name: Require both reviewed heads before running any source code
