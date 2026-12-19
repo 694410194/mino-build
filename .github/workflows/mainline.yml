@@ -1,0 +1,31 @@
+name: Mainline checks
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+concurrency:
+  group: mainline-discovery
+  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: write
+jobs:
+  discover:
+    if: github.repository == '694410194/mino-build' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Discover reviewed heads and dispatch missing checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAV_BUILD_SSH_KEY: ${{ secrets.TAV_BUILD_SSH_KEY }}
+          MAC_BUILD_SSH_KEY: ${{ secrets.MAC_BUILD_SSH_KEY }}
+          MAC_BUILD_KNOWN_HOSTS: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
+          DEPLOY_QUALITY_SSH_KEY: ${{ secrets.DEPLOY_QUALITY_SSH_KEY }}
+          MINO_API_QUALITY_SSH_KEY: ${{ secrets.MINO_API_QUALITY_SSH_KEY }}
+          MINO_SERVICE_QUALITY_SSH_KEY: ${{ secrets.MINO_SERVICE_QUALITY_SSH_KEY }}
+        run: node scripts/mainline.mjs
