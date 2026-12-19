@@ -8,6 +8,8 @@
 
 同一组源码提交在该工作流最近 30 次 master 调用中已有记录就复用链接，包括运行中和失败的任务。失败后查明原因再手动重跑。调度回执只表示已受理，验收要回读目标任务的结论和源码版本。定时任务不会打安装包或发布。
 
+部署巡检 uptime.yml 每半小时读取部署主线的检查脚本。检查失败会在 Actions 中报错，详细输出只留在临时运行器。配置仅限私有部署仓的 DEPLOY_UPTIME_ISSUES_TOKEN 后才同步私有故障单。该令牌需要读取仓库元数据和读写 Issues 的权限。
+
 ## Mino 桌面端
 
 在 master 上运行 agent-build，传入 mino-agent 的 master 提交和 mino-plugins 的 main 提交，均为 40 位 SHA。两边实际检出的提交必须匹配。默认运行构建和测试，选中 packages 加做 Windows x64 与 macOS arm64 未签名安装包。两个平台共用 scripts/agent-build.sh。源码读取沿用只读部署密钥 MAC_BUILD_SSH_KEY 与主机指纹 MAC_BUILD_KNOWN_HOSTS。
