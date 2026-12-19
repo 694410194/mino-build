@@ -1,0 +1,56 @@
+name: Deployment uptime
+on:
+  schedule:
+    - cron: '11,41 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deployment-uptime
+  cancel-in-progress: false
+jobs:
+  uptime:
+    if: github.repository == '694410194/mino-build' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: 694410194/mino-deploy
+          ref: main
+          ssh-key: ${{ secrets.DEPLOY_QUALITY_SSH_KEY }}
+          ssh-known-hosts: ${{ secrets.MAC_BUILD_KNOWN_HOSTS }}
+          persist-credentials: false
+          path: deployment
+          sparse-checkout: |
+            scripts/uptime-check.sh
+            scripts/pick-product-release.py
+          sparse-checkout-cone-mode: false
+      - name: Check production endpoints
+        id: probe
+        working-directory: deployment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if ! bash scripts/uptime-check.sh > "$RUNNER_TEMP/probe.txt" 2>&1; then
+            echo "::error::Deployment checks failed. Run scripts/uptime-check.sh at the checked deployment revision."
+            exit 1
+          fi
+      - name: Reconcile private incident
+        if: always() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ secrets.DEPLOY_UPTIME_ISSUES_TOKEN }}
+          CHECK_OUTCOME: ${{ steps.probe.outcome }}
+        run: |
+          if [[ -n "$GH_TOKEN" ]]; then
+            if ! bash scripts/uptime-report.sh > "$RUNNER_TEMP/report.log" 2>&1; then
+              echo "::error::Private issue reporting failed."
+              exit 1
+            fi
+          else
+            echo 'Private issue reporting is not configured.' >> "$GITHUB_STEP_SUMMARY"
+          fi
