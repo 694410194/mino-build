@@ -1,18 +1,12 @@
-# mino-build
+# Mino 构建
 
-Mino 桌面安装包的公壳构建仓：公仓只为吃 GitHub 对 public repo 免费的
-Actions runner 额度；产品源码在私仓 `694410194/mino-agent`（BASE +
-format-patch 备份形态），workflow 用只读 deploy key checkout 后现场重建。
+本仓维护 Mino 桌面端与星月酒馆的构建、回归检查和安装包核验。修改通过受保护的 master 合并，工作流及交付检查在 PR 上运行。不得上传私有源码、原始测试记录或凭据。
 
-- 触发：Actions → mac-build / win-build → Run workflow（`workflow_dispatch`）。
-- 产物：run 页 artifacts `mino-{mac-arm64,win-x64}-unsigned-*`
-  （未签名；mac 首装右键打开或 `xattr -dr com.apple.quarantine`）。
-- secrets：`MAC_BUILD_SSH_KEY`（mino-agent 部署密钥私钥）、`MAC_BUILD_KNOWN_HOSTS`。
-- 注意：新仓/重建后若 workflow 不被 Actions 索引（`total_count:0`），
-  改本仓 workflow 文件任意一行再推即可强制重索引（GitHub 已知 bug，
-  空 commit 不触发）。
-- Windows 本机打包链仍保留（mino-deploy `scripts/build-win-x64-release.sh`
-  + 树外 worktree），作为 CI 之外的可复现备胎。
+## Mino 桌面端
+
+在 master 上运行 agent-build，传入 mino-agent 的 master 提交和 mino-plugins 的 main 提交，均为 40 位 SHA。两边实际检出的提交必须匹配。默认运行构建和测试，选中 packages 加做 Windows x64 与 macOS arm64 未签名安装包。两个平台共用 scripts/agent-build.sh。源码读取沿用只读部署密钥 MAC_BUILD_SSH_KEY 与主机指纹 MAC_BUILD_KNOWN_HOSTS。
+
+每份交件只包含核过的文件与 receipt.json。核对源码、插件、构建仓三个提交和更新清单中的文件摘要，检查所有必需任务的结论。此入口不发布版本。
 
 ## 星月酒馆 Tav 构建
 
