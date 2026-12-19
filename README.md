@@ -12,7 +12,7 @@
 
 ## Mino 桌面端
 
-在 master 上运行 agent-build，传入 mino-agent 的 master 提交和 mino-plugins 的 main 提交，均为 40 位 SHA。两边实际检出的提交必须匹配。默认运行构建和测试，选中 packages 加做 Windows x64 与 macOS arm64 未签名安装包。两个平台共用 scripts/agent-build.sh。源码读取沿用只读部署密钥 MAC_BUILD_SSH_KEY 与主机指纹 MAC_BUILD_KNOWN_HOSTS。
+在 master 上运行 agent-build，传入 mino-agent 的 master 提交和 mino-plugins 的 main 提交，均为 40 位 SHA。两边实际检出的提交必须匹配。默认运行构建和测试，选中 packages 加做 Windows x64 与 macOS arm64 未签名安装包。两个平台共用 scripts/agent-build.sh。交件前在对应系统启动 Electron，用本机测试服务验证更新渠道切换、下载与旧缓存处理。通过后只在日志记录实际依赖版本组合的 SHA-256。对照两个作业和同次锁文件后，才可在源仓更新对应平台的验证记录。源码读取沿用只读部署密钥 MAC_BUILD_SSH_KEY 与主机指纹 MAC_BUILD_KNOWN_HOSTS。
 
 每份交件只包含核过的文件与 receipt.json。核对源码、插件、构建仓三个提交和更新清单中的文件摘要，检查所有必需任务的结论。此入口不发布版本。
 

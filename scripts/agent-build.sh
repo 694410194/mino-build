@@ -44,4 +44,15 @@ DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN=https://mino.baby
 DSH_DESKTOP_MANDATORY_UPDATE_CONFIG='{}'
 ENV
 gate "$TARGET" pnpm --dir src/apps/desktop run "$task"
+# Use the native updater against loopback fixtures. Record a digest of the
+# actual versions only after qualification, without publishing private logs.
+desktop=src/apps/desktop
+gate electron-runtime pnpm --dir "$desktop" exec install-electron
+gate updater-channels pnpm --dir "$desktop" run test:updates:channels
+node --input-type=module <<'JS'
+import { createHash } from 'node:crypto'
+import { installedVersions } from './src/apps/desktop/tests/updates/electron-updater/versions.mjs'
+const digest = createHash('sha256').update(JSON.stringify(installedVersions())).digest('hex')
+console.log('Qualified updater versions sha256=' + digest)
+JS
 node scripts/agent-receipt.mjs
