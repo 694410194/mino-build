@@ -324,6 +324,8 @@ jobs:
         run: npm --prefix ui run build
       - name: Include verified product pages without replacing the app shell
         working-directory: tav
+        env:
+          TAV_ACCEPTED_INSTALLERS: ${{ vars.TAV_ACCEPTED_INSTALLERS }}
         run: |
           python3 site/build_site.py
           for entry in about docs download hub site-assets llms.txt robots.txt sitemap.xml; do
@@ -487,8 +489,6 @@ jobs:
       - working-directory: tav
         run: npm --prefix apps/electron ci
       - working-directory: tav
-        env:
-          TAV_UPDATE_FEED: ${{ matrix.name == 'windows' && vars.TAV_WINDOWS_UPDATE_FEED || '' }}
         run: npm --prefix apps/electron run package -- --arch=${{ matrix.arch }}
       - working-directory: tav
         if: matrix.name == 'windows'
